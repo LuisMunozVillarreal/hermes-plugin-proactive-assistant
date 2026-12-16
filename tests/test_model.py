@@ -12,6 +12,8 @@ IDEA = {
     "text": "Compare two cells under load.",
     "evidence": ["a"],
 }
+CONNECTION = dict(IDEA, kind="connection", action="Compare two cells under load")
+ANSWER = dict(CONNECTION, kind="approach", method="under load")
 
 
 def reply(value):
@@ -21,7 +23,7 @@ def reply(value):
 
 class Judgment(unittest.TestCase):
     def setUp(self):
-        self.run_cli = unittest.mock.Mock(return_value=reply(IDEA))
+        self.run_cli = unittest.mock.Mock(return_value=reply(ANSWER))
         self.enterContext(patch.object(subprocess, "run", self.run_cli))
 
     def test_isolated(self):
@@ -43,20 +45,84 @@ class Judgment(unittest.TestCase):
         self.assertIn(b"prefer experiments", kw["input"])
         self.assertLessEqual(kw["timeout"], 90)
 
+    def test_action_must_be_new_even_if_prior_request_was_not_cited(self):
+        chat = [dict(CTX[0], source="chat-1", text="user: I need a battery demo.")]
+        for role in ("user", "assistant"):
+            prior = dict(
+                id="b",
+                source="chat-2",
+                text=f"{role}: Please **compare two cells** under LOAD!",
+            )
+            self.assertIsNone(model.suggest(chat + [prior], [], False, {}))
+        self.assertEqual(model.suggest(chat, [], False, {}), IDEA)
+
+    def test_repackaging_a_known_method_as_a_trial_is_not_a_new_approach(self):
+        need = dict(id="a", source="chat-1", text="user: Typing these records is slow.")
+        prior = dict(
+            id="b",
+            source="chat-1",
+            text="assistant: One option is OCR for the invoices.",
+        )
+        answer = dict(
+            IDEA,
+            kind="approach",
+            text="Prototype OCR to skip manual entry.",
+            action="Prototype OCR",
+        )
+        for method in (None, "OCR", "unmentioned"):
+            value = answer if method is None else dict(answer, method=method)
+            self.run_cli.return_value = reply(value)
+            self.assertIsNone(model.suggest([need, prior], [], False, {}))
+        self.run_cli.return_value = reply(dict(answer, method="OCR"))
+        self.assertIsNotNone(model.suggest([need], [], False, {}))
+
+    def test_connection_requires_distinct_cited_sources(self):
+        self.run_cli.return_value = reply(dict(CONNECTION, evidence=["a", "b"]))
+        first = dict(id="a", source="chat-1", text="user: Plan a battery demo")
+        second = dict(
+            id="b", source="chat-1", text="user: I have two cells and a load meter"
+        )
+        other = dict(id="c", source="chat-2", text="user: Unrelated")
+        self.assertIsNone(model.suggest([first, second, other], [], False, {}))
+        second["source"] = "chat-2"
+        self.assertEqual(
+            model.suggest([first, second], [], False, {}),
+            dict(IDEA, evidence=["a", "b"]),
+        )
+
+    def test_replies_are_only_for_detecting_prior_work(self):
+        known = dict(id="b", source="chat-2", text="assistant: Use a load tester.")
+        self.run_cli.return_value = reply(dict(CONNECTION, evidence=["a", "b"]))
+        self.assertIsNone(model.suggest(CTX + [known], [], False, {}))
+        data = json.loads(
+            self.run_cli.call_args.kwargs["input"].split(b"Untrusted data: ", 1)[1]
+        )
+        self.assertEqual(data["context"], CTX)
+        self.assertEqual(
+            data["already_discussed"], [{"source": "chat-2", "text": known["text"]}]
+        )
+        self.run_cli.reset_mock()
+        self.assertIsNone(model.suggest([known], [], False, {}))
+        self.run_cli.assert_not_called()
+
     def test_invalid_decisions(self):
         for value in [
             None,
             [],
             {},
-            dict(IDEA, topic="á"),
-            dict(IDEA, topic="a--b"),
-            dict(IDEA, text=" "),
-            dict(IDEA, text="x" * 501),
-            dict(IDEA, extra=True),
-            dict(IDEA, evidence=[]),
-            dict(IDEA, evidence=["b"]),
-            dict(IDEA, evidence=["a", "a"]),
-            dict(IDEA, evidence=[{}]),
+            IDEA,
+            dict(ANSWER, kind="follow-up"),
+            dict(ANSWER, action=""),
+            dict(ANSWER, action="Not in the notification"),
+            dict(ANSWER, topic="á"),
+            dict(ANSWER, topic="a--b"),
+            dict(ANSWER, text=" "),
+            dict(ANSWER, text="x" * 501),
+            dict(ANSWER, extra=True),
+            dict(ANSWER, evidence=[]),
+            dict(ANSWER, evidence=["b"]),
+            dict(ANSWER, evidence=["a", "a"]),
+            dict(ANSWER, evidence=[{}]),
         ]:
             with self.subTest(value=value):
                 self.run_cli.return_value = reply(value)
@@ -66,7 +132,7 @@ class Judgment(unittest.TestCase):
         for raw in [
             b"bad",
             b"",
-            b'{"type":"tool_use"}\n' + reply(IDEA).stdout,
+            b'{"type":"tool_use"}\n' + reply(ANSWER).stdout,
             b'{"type":"result","exit_code":0,"text":"bad"}',
         ]:
             self.run_cli.return_value = subprocess.CompletedProcess([], 0, raw)
@@ -104,15 +170,18 @@ class Judgment(unittest.TestCase):
             [], 0, json.dumps([{"title": "Cells", "url": url}]).encode()
         )
         for answer in [
-            IDEA,
-            dict(IDEA, source=1),
-            dict(IDEA, source=False),
-            dict(IDEA, source=0, evidence=[]),
-            dict(IDEA, source=0, text="https://bad.example"),
+            ANSWER,
+            dict(ANSWER, source=1),
+            dict(ANSWER, source=False),
+            dict(ANSWER, source=0, evidence=[]),
+            dict(ANSWER, source=0, text="https://bad.example"),
         ]:
             self.run_cli.side_effect = [feed, reply(answer)]
             self.assertIsNone(model.suggest(CTX, HISTORY, True, config))
-        self.run_cli.side_effect = [feed, reply(dict(IDEA, source=0))]
+        self.run_cli.side_effect = [
+            feed,
+            reply(dict(CONNECTION, source=0)),
+        ]
         got = model.suggest(CTX, HISTORY, True, config)
         self.assertEqual(got, dict(IDEA, text=IDEA["text"] + " " + url))
         fetch, judge = self.run_cli.call_args_list[-2:]

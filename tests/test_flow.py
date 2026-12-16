@@ -52,7 +52,9 @@ class Flow(TestCase):
         self.assertEqual(len({r["source"] for r in context}), 2)
         result = dict(
             topic="scanner",
-            text="Try the scanner.",
+            kind="connection",
+            action="Import the scanner CSV",
+            text="Import the scanner CSV to avoid typing inventory by hand.",
             evidence=[r["id"] for r in context],
         )
         with patch.object(
@@ -74,8 +76,39 @@ class Flow(TestCase):
                 )
             judge.assert_called_once()
             transport.assert_called_once()
-            self.assertIn("Try the scanner.", transport.call_args.kwargs["input"])
+            self.assertIn("Import the scanner CSV", transport.call_args.kwargs["input"])
             self.assertIn("#1: sent", engine.command(self.home, "status"))
+
+    def test_own_updates_are_not_evidence_for_a_new_task(self):
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.executemany(
+                "insert into messages(session_id,role,content,timestamp) values('a','assistant',?,?)",
+                [(text, self.now) for text in ("I built the importer.", "It is live.")],
+            )
+        db.close()
+        context = initiative_sources.collect(self.home, self.cfg, self.now)
+        result = dict(
+            topic="import-test",
+            kind="approach",
+            method="importer",
+            action="Test the importer",
+            text="Test the importer before relying on it.",
+            evidence=[r["id"] for r in context if r["text"].startswith("assistant:")],
+        )
+        self.assertEqual(len(result["evidence"]), 2)
+        with patch.object(
+            initiative_model, "_judge", return_value=result
+        ), patch.object(engine, "deliver", return_value="12345") as send:
+            engine.tick(
+                self.home,
+                self.cfg,
+                self.now,
+                initiative_sources.collect,
+                initiative_model.suggest,
+                send,
+            )
+            send.assert_not_called()
+        self.assertIn("quiet", engine.command(self.home, "status"))
 
     def test_failed_model_does_not_consume_the_digest(self):
         with patch.object(
