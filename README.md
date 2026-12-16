@@ -68,13 +68,13 @@ Only select conversations and accounts whose data you are allowed to process. Ex
 
 ## Feedback
 
-Use `/proactive status`, `/proactive pause` or `/proactive resume` in Discord as the configured owner. The local equivalent is `python run.py control status` from the plugin directory.
+Use `/ideas status`, `/ideas pause` or `/ideas resume` in Discord as the configured owner. The local equivalent is `python run.py control status` from the plugin directory.
 
-- `/proactive use 3` marks idea 3 as helpful. It does not execute it.
-- `/proactive later 3` requests a repeat in the next available slot after 24 hours.
-- `/proactive dismiss 3` suppresses that exact topic or text indefinitely. Ordinary duplicates are suppressed for seven days.
-- `/proactive ignore 3` records a weak negative signal. No reply leaves feedback unknown. Recent feedback informs future judgments without retraining a model.
-- `/proactive resolve 3` clears an unconfirmed delivery **after you check the channel**. It does not resend the message or fabricate a receipt.
+- `/ideas use 3` marks idea 3 as helpful. It does not execute it.
+- `/ideas later 3` requests a repeat in the next available slot after 24 hours.
+- `/ideas dismiss 3` suppresses that exact topic or text indefinitely. Ordinary duplicates are suppressed for seven days.
+- `/ideas ignore 3` records a weak negative signal. No reply leaves feedback unknown. Recent feedback informs future judgments without retraining a model.
+- `/ideas resolve 3` clears an unconfirmed delivery **after you check the channel**. It does not resend the message or fabricate a receipt.
 
 ## Development
 
