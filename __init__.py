@@ -14,10 +14,15 @@ def control(raw_args=""):
     home = Path(get_hermes_home())
     try:
         cfg = json.loads(
-            (home / "plugin-data" / "hermes-initiative" / "config.json").read_text()
+            (
+                home
+                / "plugin-data"
+                / "hermes-plugin-proactive-assistant"
+                / "config.json"
+            ).read_text()
         )
     except (OSError, ValueError):
-        return "Initiative needs a local config.json. See the setup guide."
+        return "Proactive Assistant needs a local config.json. See the setup guide."
     user = get_session_env("HERMES_SESSION_USER_ID", "")
     if (
         not user
@@ -40,13 +45,13 @@ def control(raw_args=""):
     return (
         result.stdout.strip()
         if not result.returncode
-        else "Unable to update Initiative. Check the local configuration."
+        else "Unable to update Proactive Assistant. Check the local configuration."
     )
 
 
 def register(ctx):
     ctx.register_command(
-        "initiative",
+        "proactive",
         control,
         description="Inspect or pause suggestions and rate ideas.",
         args_hint="status | pause | resume | use N | dismiss N | later N | ignore N | resolve N",

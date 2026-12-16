@@ -33,9 +33,17 @@ def _identifier(value):
 
 def _chat(path, config, now):
     owner, chats = config.get("owner_id"), config.get("chat_ids")
-    if not (
-        _identifier(owner)
-        and isinstance(chats, list)
+    guild = config.get("discord_guild_id")
+    if not _identifier(owner):
+        return []
+    if "discord_guild_id" in config:
+        if not _identifier(guild) or "chat_ids" in config:
+            return []
+        scope = """s.chat_type='thread' AND s.chat_id != ? AND
+            json_extract(CASE WHEN json_valid(s.origin_json) THEN s.origin_json END, '$.scope_id') = ?"""
+        params = (config.get("target", "").removeprefix("discord:"), guild)
+    elif not (
+        isinstance(chats, list)
         and 0 < len(chats) <= 64
         and all(map(_identifier, chats))
     ):
@@ -55,11 +63,14 @@ def _chat(path, config, now):
             extra = "".join(
                 " AND " + expr for name, expr in flags.items() if name in columns
             )
-            slots = ",".join("?" for _ in chats)
+            if guild is None:
+                slots = ",".join("?" for _ in chats)
+                scope = f"s.chat_id COLLATE BINARY IN ({slots})"
+                params = chats
             sql = f"""
                 SELECT m.id, m.role, substr(m.content,1,?), s.chat_id
                 FROM messages m JOIN sessions s ON s.id=m.session_id
-                WHERE s.user_id COLLATE BINARY = ? AND s.chat_id COLLATE BINARY IN ({slots})
+                WHERE s.user_id COLLATE BINARY = ? AND {scope}
                   AND lower(s.source)='discord'
                   AND m.timestamp BETWEEN ? AND ? AND m.role IN ('user','assistant')
                   AND typeof(m.content)='text' {extra}
@@ -67,13 +78,16 @@ def _chat(path, config, now):
             """
             items = []
             for mid, role, text, chat in db.execute(
-                sql, (_LIMIT, owner, *chats, now - _DAY, now)
+                sql, (_LIMIT, owner, *params, now - _DAY, now)
             ):
                 text = text.strip()
                 if text and not text.lower().startswith(_INTERNAL):
-                    items.append(
-                        _item(f"chat-{chats.index(chat)}", str(mid), f"{role}: {text}")
+                    label = (
+                        chats.index(chat)
+                        if guild is None
+                        else hashlib.sha256(chat.encode()).hexdigest()[:12]
                     )
+                    items.append(_item(f"chat-{label}", str(mid), f"{role}: {text}"))
                     if len(items) == 20:
                         break
             return items[::-1]

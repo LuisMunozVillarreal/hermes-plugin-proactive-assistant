@@ -16,7 +16,7 @@ USAGE = "status | pause | resume | use N | dismiss N | later N | ignore N | reso
 
 
 def folder(home):
-    return home / "plugin-data" / "hermes-initiative"
+    return home / "plugin-data" / "hermes-plugin-proactive-assistant"
 
 
 def settings(home):
@@ -229,7 +229,7 @@ def tick(home, cfg, now, collect, suggest, send=deliver):
         c.commit()
         receipt = send(
             target,
-            f"{text.strip()}\n\nInitiative #{n} · /initiative use {n} | later {n} | dismiss {n} | ignore {n}",
+            f"{text.strip()}\n\nProactive Assistant #{n} · /proactive use {n} | later {n} | dismiss {n} | ignore {n}",
         )
         if not receipt:
             raise RuntimeError(

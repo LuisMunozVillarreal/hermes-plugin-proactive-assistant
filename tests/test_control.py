@@ -20,10 +20,10 @@ class Control(TestCase):
             commands[name] = handler
 
         mod.register(SimpleNamespace(register_command=register))
-        call = commands["initiative"]
+        call = commands["proactive"]
         with tempfile.TemporaryDirectory() as t:
             home = Path(t)
-            data = home / "plugin-data/hermes-initiative"
+            data = home / "plugin-data/hermes-plugin-proactive-assistant"
             data.mkdir(parents=True)
             (data / "config.json").write_text(json.dumps({"owner_id": "123"}))
             env = {"HERMES_SESSION_PLATFORM": "discord"}

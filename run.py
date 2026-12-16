@@ -30,5 +30,5 @@ if __name__ == "__main__":
         main()
     except Exception as exc:
         raise SystemExit(
-            f"Initiative failed ({type(exc).__name__}). Check local configuration and /initiative status."
+            f"Proactive Assistant failed ({type(exc).__name__}). Check local configuration and /proactive status."
         ) from None

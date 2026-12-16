@@ -45,6 +45,17 @@ class Sources(unittest.TestCase):
                 rows,
             )
 
+    def test_guild_threads(self):
+        self.db.executescript("""
+            ALTER TABLE sessions ADD COLUMN chat_type TEXT DEFAULT 'thread';
+            ALTER TABLE sessions ADD COLUMN origin_json TEXT DEFAULT '{"scope_id":"42"}';
+            UPDATE sessions SET origin_json='{"scope_id":"43"}' WHERE id='b';
+        """)
+        self.messages(*[(s, "user", s, NOW) for s in "abcde"])
+        cfg = {"owner_id": "01", "discord_guild_id": "42", "target": "discord:1000"}
+        self.assertEqual([x["text"] for x in collect(self.home, cfg, NOW)], ["user: a"])
+        self.assertFalse(collect(self.home, dict(cfg, chat_ids=["100"]), NOW))
+
     def test_isolation(self):
         self.messages(
             ("a", "user", "question", NOW - 2),

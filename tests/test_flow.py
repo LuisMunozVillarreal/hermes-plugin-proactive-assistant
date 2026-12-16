@@ -91,7 +91,7 @@ class Flow(TestCase):
         self.assertIn("review failed", engine.command(self.home, "status"))
 
     def test_cron_profile_path(self):
-        plugin = self.home / "plugins" / "hermes-initiative"
+        plugin = self.home / "plugins" / "hermes-plugin-proactive-assistant"
         plugin.parent.mkdir()
         plugin.symlink_to(ROOT)
         cfg = engine.folder(self.home) / "config.json"

@@ -1,7 +1,7 @@
-name: hermes-initiative
+name: hermes-plugin-proactive-assistant
 version: "0.1.0"
 description: "Connect recent conversations to practical suggestions with bounded research and explicit feedback."
 author: Luis Muñoz Villarreal
-update_url: https://github.com/LuisMunozVillarreal/hermes-initiative
+update_url: https://github.com/LuisMunozVillarreal/hermes-plugin-proactive-assistant
 provides_commands:
-  - initiative
+  - proactive
