@@ -10,6 +10,7 @@ For example, if one conversation mentions hand-entering inventory and another me
 - Each slot can start at most one single-turn Hermes judgment. No model call for empty context or unchanged ordinary reviews. Each CLI invocation has a 75-second client timeout. These are activity limits, not a subscription spending cap.
 - A configured 13:00 research slot checks selected public RSS/Atom feeds even if conversations are unchanged. It uses matching headlines, not full articles. The model must relate a headline to personal context and choose a source; code attaches its actual URL. No matches means silence. Without feed settings this is an ordinary slot.
 - The model receives up to 24 context excerpts and 16 recent suggestions with feedback. It returns one structured candidate or abstains. Code checks the evidence references, filters duplicates, applies the schedule and sends through `hermes send`. Evidence references establish provenance, not factual accuracy.
+- Assistant replies tell the model what has already been discussed. They cannot support a suggestion. A connection needs citations from distinct sources or a matched research headline. A new approach can come from one thread, but it must name a method whose terms do not all appear together in any one excerpt. Code rejects an action phrase already present in the excerpts, ignoring case and punctuation. Detecting paraphrases and judging usefulness still depend on the model.
 - The ledger reserves the send before calling Discord. Only a positive receipt with a message ID counts as delivered. Ambiguous sends block further attempts pending owner reconciliation, rather than risking repeated messages.
 
 ## Setup
@@ -68,13 +69,13 @@ Only select conversations and accounts whose data you are allowed to process. Ex
 
 ## Feedback
 
-Use `/proactive status`, `/proactive pause` or `/proactive resume` in Discord as the configured owner. The local equivalent is `python run.py control status` from the plugin directory.
+Use `/ideas status`, `/ideas pause` or `/ideas resume` in Discord as the configured owner. The local equivalent is `python run.py control status` from the plugin directory.
 
-- `/proactive use 3` marks idea 3 as helpful. It does not execute it.
-- `/proactive later 3` requests a repeat in the next available slot after 24 hours.
-- `/proactive dismiss 3` suppresses that exact topic or text indefinitely. Ordinary duplicates are suppressed for seven days.
-- `/proactive ignore 3` records a weak negative signal. No reply leaves feedback unknown. Recent feedback informs future judgments without retraining a model.
-- `/proactive resolve 3` clears an unconfirmed delivery **after you check the channel**. It does not resend the message or fabricate a receipt.
+- `/ideas use 3` marks idea 3 as helpful. It does not execute it.
+- `/ideas later 3` requests a repeat in the next available slot after 24 hours.
+- `/ideas dismiss 3` suppresses that exact topic or text indefinitely. Ordinary duplicates are suppressed for seven days.
+- `/ideas ignore 3` records a weak negative signal. No reply leaves feedback unknown. Recent feedback informs future judgments without retraining a model.
+- `/ideas resolve 3` clears an unconfirmed delivery **after you check the channel**. It does not resend the message or fabricate a receipt.
 
 ## Development
 

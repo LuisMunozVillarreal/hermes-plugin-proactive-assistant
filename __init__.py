@@ -51,7 +51,7 @@ def control(raw_args=""):
 
 def register(ctx):
     ctx.register_command(
-        "proactive",
+        "ideas",
         control,
         description="Inspect or pause suggestions and rate ideas.",
         args_hint="status | pause | resume | use N | dismiss N | later N | ignore N | resolve N",

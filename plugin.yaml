@@ -4,4 +4,4 @@ description: "Connect recent conversations to practical suggestions with bounded
 author: Luis Muñoz Villarreal
 update_url: https://github.com/LuisMunozVillarreal/hermes-plugin-proactive-assistant
 provides_commands:
-  - proactive
+  - ideas

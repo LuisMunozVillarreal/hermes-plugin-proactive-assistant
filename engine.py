@@ -229,7 +229,7 @@ def tick(home, cfg, now, collect, suggest, send=deliver):
         c.commit()
         receipt = send(
             target,
-            f"{text.strip()}\n\nProactive Assistant #{n} · /proactive use {n} | later {n} | dismiss {n} | ignore {n}",
+            f"{text.strip()}\n\nProactive Assistant #{n} · /ideas use {n} | later {n} | dismiss {n} | ignore {n}",
         )
         if not receipt:
             raise RuntimeError(
