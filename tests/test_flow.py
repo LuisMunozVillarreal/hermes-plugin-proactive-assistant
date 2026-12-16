@@ -1,0 +1,109 @@
+"""Exercise the actual scheduler boundary with no accounts, network or live sends."""
+
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from unittest import TestCase
+from unittest.mock import patch
+
+import engine
+import initiative_model
+import initiative_sources
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Flow(TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.cfg = dict(
+            enabled=True,
+            owner_id="1",
+            chat_ids=["11", "22"],
+            target="discord:99",
+            timezone="UTC",
+        )
+        self.now = datetime(2026, 3, 2, 13, tzinfo=timezone.utc).timestamp()
+        db = sqlite3.connect(self.home / "state.db")
+        self.addCleanup(db.close)
+        db.executescript("""
+            create table sessions(id, user_id, chat_id, source);
+            insert into sessions values('a','1','11','discord'),('b','1','22','discord');
+            create table messages(id integer primary key,session_id,role,content,timestamp);
+        """)
+        db.executemany(
+            "insert into messages(session_id,role,content,timestamp) values(?,?,?,?)",
+            [
+                ("a", "user", "I need an inventory.", self.now - 1),
+                ("b", "user", "My barcode tool exports CSV.", self.now),
+            ],
+        )
+        db.commit()
+
+    def test_research_without_feeds_still_reviews_new_chat(self):
+        context = initiative_sources.collect(self.home, self.cfg, self.now)
+        self.assertEqual(len({r["source"] for r in context}), 2)
+        result = dict(
+            topic="scanner",
+            text="Try the scanner.",
+            evidence=[r["id"] for r in context],
+        )
+        with patch.object(
+            initiative_model, "_judge", return_value=result
+        ) as judge, patch.object(
+            engine.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                [], 0, '{"success":true,"message_id":"12345"}'
+            ),
+        ) as transport:
+            for hour in (0, 0, 3):
+                engine.tick(
+                    self.home,
+                    self.cfg,
+                    self.now + hour * 3600,
+                    initiative_sources.collect,
+                    initiative_model.suggest,
+                )
+            judge.assert_called_once()
+            transport.assert_called_once()
+            self.assertIn("Try the scanner.", transport.call_args.kwargs["input"])
+            self.assertIn("#1: sent", engine.command(self.home, "status"))
+
+    def test_failed_model_does_not_consume_the_digest(self):
+        with patch.object(
+            initiative_model, "_judge", side_effect=subprocess.TimeoutExpired([], 75)
+        ), self.assertRaises(RuntimeError):
+            engine.tick(
+                self.home,
+                self.cfg,
+                self.now + 3600 * 3,
+                initiative_sources.collect,
+                initiative_model.suggest,
+            )
+        self.assertIn("review failed", engine.command(self.home, "status"))
+
+    def test_cron_profile_path(self):
+        plugin = self.home / "plugins" / "hermes-initiative"
+        plugin.parent.mkdir()
+        plugin.symlink_to(ROOT)
+        cfg = engine.folder(self.home) / "config.json"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps(self.cfg))
+        engine.command(self.home, "pause")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "initiative_cron.py")],
+            cwd=self.home,
+            env=dict(os.environ, HERMES_HOME=str(self.home)),
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        self.assertEqual(result.stdout, b"")

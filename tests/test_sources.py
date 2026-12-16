@@ -1,0 +1,189 @@
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from initiative_sources import collect
+
+NOW = 1700000000
+SCOPE = {"owner_id": "01", "chat_ids": ["100", "200"]}
+
+
+class Sources(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.db = sqlite3.connect(self.home / "state.db")
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE sessions(id TEXT PRIMARY KEY, source TEXT, user_id TEXT,
+                                  chat_id TEXT, thread_id TEXT, started_at REAL);
+            CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT, role TEXT,
+                content TEXT, timestamp REAL, active INTEGER DEFAULT 1,
+                observed INTEGER DEFAULT 0, display_kind TEXT, _compressed_summary INTEGER DEFAULT 0);
+        """)
+        self.db.executemany(
+            "INSERT INTO sessions VALUES (?,?,?,?,?,?)",
+            [
+                ("a", "discord", "01", "100", "x", NOW - 100),
+                ("b", "discord", "01", "200", "y", NOW - 100),
+                ("c", "discord", "1", "100", "x", NOW - 100),
+                ("d", "discord", "01", "1000", "100", NOW - 100),
+                ("e", "internal", "01", "100", None, NOW - 100),
+            ],
+        )
+
+    def messages(self, *rows):
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO messages(session_id,role,content,timestamp) "
+                "VALUES (?,?,?,?)",
+                rows,
+            )
+
+    def test_isolation(self):
+        self.messages(
+            ("a", "user", "question", NOW - 2),
+            ("b", "assistant", "reply", NOW),
+            ("c", "assistant", "other owner", NOW),
+            ("d", "user", "other chat", NOW),
+            ("e", "user", "internal session", NOW),
+            ("a", "system", "private", NOW),
+            ("a", "tool", "tool output", NOW),
+            ("a", "user", "old", NOW - 90000),
+            ("a", "user", "future", NOW + 1),
+            ("a", "user", "hidden", NOW),
+            ("b", "user", "[System Message] task", NOW),
+        )
+        for field, value in [
+            ("observed", 1),
+            ("active", 0),
+            ("display_kind", "internal"),
+            ("_compressed_summary", 1),
+        ]:
+            self.db.execute(
+                f"UPDATE messages SET {field}=? WHERE content='hidden'", (value,)
+            )
+            self.db.commit()
+            rows = collect(self.home, SCOPE, NOW)
+            self.assertEqual(
+                [r["text"] for r in rows], ["user: question", "assistant: reply"]
+            )
+            self.assertEqual(len({r["id"] for r in rows}), 2)
+            self.db.execute(
+                f"UPDATE messages SET {field}=? WHERE content='hidden'",
+                (1 if field == "active" else None if field == "display_kind" else 0,),
+            )
+
+    def test_scope_required(self):
+        self.messages(("a", "user", "question", NOW))
+        for cfg in [
+            {},
+            {"owner_id": 1},
+            {"chat_ids": "100"},
+            {"chat_ids": []},
+            {"chat_ids": [100]},
+            {"owner_id": " 01"},
+            {"chat_ids": ["%"]},
+        ]:
+            self.assertEqual(collect(self.home, SCOPE | cfg if cfg else {}, NOW), [])
+
+    @patch("subprocess.run")
+    def test_optional_files(self, cli):
+        memory = self.home / "memories" / "MEMORY.md"
+        memory.parent.mkdir()
+        memory.write_text("notes")
+        (self.home / "status.txt").write_text("z" * 20000)
+        (self.home / "unlisted.txt").write_text("not requested")
+        self.assertEqual(
+            collect(self.home, {"memory": "false", "github": "true"}, NOW), []
+        )
+        cli.assert_not_called()
+        cfg = {"memory": True, "dashboard_paths": ["status.txt", "missing.txt"]}
+        rows = collect(self.home, cfg, NOW)
+        self.assertEqual([r["source"] for r in rows], ["memory", "dashboard"])
+        self.assertEqual([r["text"] for r in rows], ["notes", "z" * 800])
+        self.assertEqual(collect(memory.parent, SCOPE, NOW), [])
+        self.assertFalse((memory.parent / "state.db").exists())
+
+    @patch("subprocess.run")
+    def test_read_only_clis(self, cli):
+        def reply(data):
+            return subprocess.CompletedProcess([], 0, json.dumps(data).encode())
+
+        cli.side_effect = [
+            reply([{"title": "issue", "url": str(i)} for i in range(8)]),
+            reply([{"title": "review", "url": "pr-1"}]),
+            reply({"messages": [{"id": "abc"}]}),
+            reply({"snippet": "mail", "body": "private"}),
+            reply(
+                {
+                    "items": [
+                        {
+                            "id": "event",
+                            "summary": "meeting",
+                            "start": {"date": "2023-11-15"},
+                        }
+                    ]
+                }
+            ),
+        ]
+        rows = collect(
+            self.home, {"github": True, "gmail": True, "calendar": True}, NOW
+        )
+        self.assertEqual(
+            [r["source"] for r in rows],
+            ["github"] * 5 + ["pull-request", "gmail", "calendar"],
+        )
+        self.assertEqual(rows[-2]["text"], "mail")
+        self.assertEqual(rows[-1]["text"], "2023-11-15 meeting")
+        self.assertEqual(len({r["id"] for r in rows}), len(rows))
+        commands = []
+        for call in cli.call_args_list:
+            self.assertFalse(call.kwargs["shell"])
+            self.assertLessEqual(call.kwargs["timeout"], 10)
+            argv = call.args[0]
+            commands.append(
+                argv[: argv.index("--params")] if "--params" in argv else argv[:3]
+            )
+            if "--params" in argv and "list" in argv:
+                self.assertLessEqual(
+                    json.loads(argv[argv.index("--params") + 1])["maxResults"], 5
+                )
+        self.assertEqual(
+            commands,
+            [
+                ["gh", "search", "issues"],
+                ["gh", "search", "prs"],
+                ["gws", "gmail", "users", "messages", "list"],
+                ["gws", "gmail", "users", "messages", "get"],
+                ["gws", "calendar", "events", "list"],
+            ],
+        )
+
+    @patch("subprocess.run")
+    def test_cli_failure_preserves_chat(self, cli):
+        self.messages(("a", "user", "question", NOW))
+        cli.side_effect = [
+            FileNotFoundError(),
+            FileNotFoundError(),
+            subprocess.TimeoutExpired("gws", 1),
+            subprocess.CompletedProcess([], 0, b"bad json"),
+        ]
+        rows = collect(
+            self.home, dict(SCOPE, github=True, gmail=True, calendar=True), NOW
+        )
+        self.assertEqual(cli.call_count, 4)
+        self.assertEqual([r["text"] for r in rows], ["user: question"])
+
+    def test_bounds(self):
+        self.messages(*[("a", "user", f"{n}:" + "z" * 3000, NOW) for n in range(40)])
+        rows = collect(self.home, SCOPE, NOW)
+        self.assertEqual(len(rows), 20)
+        self.assertTrue(rows[0]["text"].startswith("user: 20:"))
+        self.assertTrue(all(len(r["text"]) <= 800 for r in rows))
+        self.assertEqual(rows, collect(self.home, SCOPE, NOW))

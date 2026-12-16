@@ -1,0 +1,7 @@
+name: hermes-initiative
+version: "0.1.0"
+description: "Connect recent conversations to practical suggestions with bounded research and explicit feedback."
+author: Luis Muñoz Villarreal
+update_url: https://github.com/LuisMunozVillarreal/hermes-initiative
+provides_commands:
+  - initiative
