@@ -58,7 +58,9 @@ class Flow(TestCase):
             evidence=[r["id"] for r in context],
         )
         with patch.object(
-            initiative_model, "_judge", return_value=result
+            initiative_model,
+            "_judge",
+            return_value={"candidates": [dict(result, publish=True)]},
         ) as judge, patch.object(
             engine.subprocess,
             "run",
@@ -97,7 +99,9 @@ class Flow(TestCase):
         )
         self.assertEqual(len(result["evidence"]), 2)
         with patch.object(
-            initiative_model, "_judge", return_value=result
+            initiative_model,
+            "_judge",
+            return_value={"candidates": [dict(result, publish=True)]},
         ), patch.object(engine, "deliver", return_value="12345") as send:
             engine.tick(
                 self.home,

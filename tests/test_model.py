@@ -17,6 +17,8 @@ ANSWER = dict(CONNECTION, kind="approach", method="under load")
 
 
 def reply(value):
+    if isinstance(value, dict) and "candidates" not in value:
+        value = {"candidates": [dict(value, publish=True)]}
     event = {"type": "result", "exit_code": 0, "text": json.dumps(value)}
     return subprocess.CompletedProcess([], 0, json.dumps(event).encode())
 
@@ -25,6 +27,28 @@ class Judgment(unittest.TestCase):
     def setUp(self):
         self.run_cli = unittest.mock.Mock(return_value=reply(ANSWER))
         self.enterContext(patch.object(subprocess, "run", self.run_cli))
+
+    def test_shortlist_before_selection(self):
+        shortlist = [
+            dict(ANSWER, publish=False),
+            dict(ANSWER, publish=True, evidence=["invalid"]),
+            dict(ANSWER, publish=True, topic="new-idea"),
+        ]
+        self.run_cli.return_value = reply({"candidates": shortlist})
+        self.assertEqual(
+            model.suggest(CTX, HISTORY, False, {}), dict(IDEA, topic="new-idea")
+        )
+        self.run_cli.assert_called_once()
+        for rows in [
+            shortlist[:1],
+            shortlist * 2,
+            [dict(ANSWER, publish="true")],
+            [dict(ANSWER, publish=True, topic="demo")],
+        ]:
+            self.run_cli.return_value = reply({"candidates": rows})
+            self.assertIsNone(
+                model.suggest(CTX, [dict(HISTORY[0], feedback="dismiss")], False, {})
+            )
 
     def test_isolated(self):
         self.assertEqual(model.suggest(CTX, HISTORY, False, {}), IDEA)
@@ -157,6 +181,27 @@ class Judgment(unittest.TestCase):
         data = self.run_cli.call_args.kwargs["input"]
         self.assertNotIn(b"private-canary", data)
         self.assertLess(len(data), 5000)
+
+    def test_discovery_uses_one_judgment_and_verified_link(self):
+        url = "https://github.com/example/simulator"
+        self.run_cli.return_value = reply(dict(CONNECTION, source=0))
+        with patch(
+            "initiative_model.discover",
+            create=True,
+            return_value=[
+                dict(title="Cell simulator", url=url, summary="Battery model")
+            ],
+        ) as search:
+            got = model.suggest(
+                CTX,
+                [],
+                True,
+                {"research_projects": True, "research_topics": ["battery"]},
+            )
+            self.assertEqual(got, dict(IDEA, text=IDEA["text"] + " " + url))
+            search.assert_called_once()
+        self.run_cli.assert_called_once()
+        self.assertIn(b"Battery model", self.run_cli.call_args.kwargs["input"])
 
     def test_research_requires_config_and_matching_source(self):
         self.assertIsNone(model.suggest(CTX, HISTORY, True, {}))

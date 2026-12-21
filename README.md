@@ -8,8 +8,8 @@ For example, if one conversation mentions hand-entering inventory and another me
 
 - Six local review slots: 08:00, 10:00, 13:00, 16:00, 19:00 and 21:00. No catch-up. At most three notifications per local day, spaced at least 90 minutes apart. No message quota to fill.
 - Each slot can start at most one single-turn Hermes judgment. No model call for empty context or unchanged ordinary reviews. Each CLI invocation has a 75-second client timeout. These are activity limits, not a subscription spending cap.
-- A configured 13:00 research slot checks selected public RSS/Atom feeds even if conversations are unchanged. It uses matching headlines, not full articles. The model must relate a headline to personal context and choose a source; code attaches its actual URL. No matches means silence. Without feed settings this is an ordinary slot.
-- The model receives up to 24 context excerpts and 16 recent suggestions with feedback. It returns one structured candidate or abstains. Code checks the evidence references, filters duplicates, applies the schedule and sends through `hermes send`. Evidence references establish provenance, not factual accuracy.
+- A configured 13:00 research slot checks selected public RSS/Atom feeds even if conversations are unchanged. By default it uses matching headlines. With `research_projects` enabled, it also looks for public GitHub projects related to configured interests and uses short descriptions. It does not read full articles. The model must relate a headline to personal context and choose a source; code attaches its actual URL. No matches means silence. Without feed settings this is an ordinary slot.
+- The model receives up to 24 context excerpts and 16 recent suggestions with feedback. In a single call it generates up to three distinct options, ranks them and flags which are worth sending. Code takes the first publishable option that passes validation and the dismissal check. It may send nothing. Code checks the evidence references, filters duplicates, applies the schedule and sends through `hermes send`. Evidence references establish provenance, not factual accuracy.
 - Assistant replies tell the model what has already been discussed. They cannot support a suggestion. A connection needs citations from distinct sources or a matched research headline. A new approach can come from one thread, but it must name a method whose terms do not all appear together in any one excerpt. Code rejects an action phrase already present in the excerpts, ignoring case and punctuation. Detecting paraphrases and judging usefulness still depend on the model.
 - The ledger reserves the send before calling Discord. Only a positive receipt with a message ID counts as delivered. Ambiguous sends block further attempts pending owner reconciliation, rather than risking repeated messages.
 
@@ -38,6 +38,9 @@ Create `$D/config.json` with mode `0600`. Replace the example IDs with your Disc
   "timezone": "Europe/London",
   "model": "gpt-6-luna",
   "memory": false,
+  "mnemosyne": false,
+  "google_workspace": false,
+  "research_projects": false,
   "dashboard_paths": [],
   "github": false,
   "gmail": false,
@@ -62,10 +65,11 @@ A manual `python "$P/run.py" tick` is a real review, not a preview. It only runs
 
 Only select conversations and accounts whose data you are allowed to process. Excerpts and recent feedback go to the configured model provider and may be stored in Hermes session history. Suggestions may reveal details from any enabled source to anyone who can read the destination. Use private channels. Configuration and the SQLite ledger live under `$D`, not in the repository. The ledger retains suggestions, evidence IDs, receipts and feedback until removed locally.
 
-- Chat: up to 20 recent user and assistant messages across explicitly listed Discord chats from the last 24 hours, filtered by session owner. Shared sessions can include other participants. Use at most 64 chat IDs. Alternatively, replace `chat_ids` with `"discord_guild_id": "1234"` to include current and future threads in one private server, excluding the destination channel. Do not set both.
-- `memory`: first 800 characters of `memories/MEMORY.md`. `dashboard_paths`: up to four trusted local text snapshots, absolute or relative to the profile. No live dashboard login.
-- `github`: assigned open issues and pull requests requesting your review via the active `gh` account. `gmail` and `calendar`: recent unread inbox snippets and the next day's primary calendar summaries via the active `gws` account. These are optional read-only operations. Check which account each CLI uses before enabling. Unavailable optional sources are skipped.
-- Research: one to three public HTTPS feeds, up to twelve title keywords, ten matching headlines, same-host links only. Requests use fixed URLs, never chat-derived search queries. Do not put credentials in URLs. Omit both settings to disable.
+- Chat: up to 20 recent user and assistant messages across explicitly listed Discord chats from the last 14 days, filtered by session owner. Selection balances threads instead of taking the latest messages across all chats. This is a rolling sample, not a permanent task list. Shared sessions can include other participants. Use at most 64 chat IDs. Alternatively, replace `chat_ids` with `"discord_guild_id": "1234"` to include current and future threads in one private server, excluding the destination channel. Do not set both.
+- `memory`: first 800 characters each of `memories/MEMORY.md` and `memories/USER.md`. `mnemosyne` reads up to four recent, stated, global facts from the local working memory database, excluding expired or replaced entries.
+- `dashboard_paths`: up to four trusted local snapshots, absolute or relative to the profile. Plain text is truncated. Career JSON requires an `updated_at` timestamp with timezone within 14 days. Only active applications and actionable recruiter follow-ups contribute selected fields. No dashboard login or refresh.
+- `github`: assigned open issues and pull requests requesting your review via the active `gh` account. Set `github_owner` to a login to use recently updated open PRs in that owner’s repositories instead, without changing accounts. `gmail` and `calendar`: recent unread inbox snippets and the next day's primary calendar summaries via the active `gws` account. Alternatively, `google_workspace` uses the profile’s Google Workspace skill and its virtual environment for the enabled Google sources: up to three recent non-promotional, non-social inbox subjects and snippets and five primary calendar entries in the next week. No email bodies, attachments or event descriptions go to the model. These are optional read-only operations. Check which account each CLI uses before enabling. Unavailable optional sources are skipped.
+- Research: one to three public HTTPS feeds, up to twelve title keywords, ten matching headlines, same-host links only. For project discovery, use only public topic labels that may be sent to GitHub. Private excerpts are matched locally and are never used as search strings. Do not put credentials in URLs. Omit both settings to disable.
 
 ## Feedback
 
