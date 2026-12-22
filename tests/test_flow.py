@@ -114,6 +114,58 @@ class Flow(TestCase):
             send.assert_not_called()
         self.assertIn("quiet", engine.command(self.home, "status"))
 
+    def test_record_candidate_reasons_without_private_text(self):
+        options = [
+            dict(publish=False, reason="known", draft="Reuse a previous tool"),
+            dict(publish=False, reason="private data"),
+            dict(
+                publish=True,
+                kind="approach",
+                method="missing",
+                topic="sample",
+                action="Try OCR",
+                text="Try OCR",
+                evidence=["a"],
+            ),
+        ]
+        with patch.object(
+            initiative_model, "_judge", return_value={"candidates": options}
+        ) as judge:
+            engine.tick(
+                self.home,
+                self.cfg,
+                self.now,
+                lambda *_: [dict(id="a", source="notes", text="Type forms")],
+                initiative_model.suggest,
+                self.fail,
+            )
+            judge.assert_called_once()
+        with engine.ledger(self.home) as db:
+            self.assertEqual(
+                [
+                    r[0]
+                    for r in db.execute(
+                        "select reason from decisions order by position"
+                    )
+                ],
+                ["known", "missing_draft", "method_not_in_text"],
+            )
+
+    def test_empty_generation_is_not_a_normal_abstention(self):
+        with patch.object(
+            initiative_model, "_judge", return_value={"candidates": []}
+        ) as judge:
+            engine.tick(
+                self.home,
+                self.cfg,
+                self.now,
+                initiative_sources.collect,
+                initiative_model.suggest,
+                self.fail,
+            )
+            judge.assert_called_once()
+        self.assertIn("no candidates", engine.command(self.home, "status"))
+
     def test_failed_model_does_not_consume_the_digest(self):
         with patch.object(
             initiative_model, "_judge", side_effect=subprocess.TimeoutExpired([], 75)

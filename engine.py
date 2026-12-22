@@ -34,6 +34,7 @@ def ledger(home):
         c.executescript("""
   CREATE TABLE IF NOT EXISTS runs(day TEXT, hour INTEGER, digest TEXT, state TEXT, PRIMARY KEY(day,hour));
   CREATE TABLE IF NOT EXISTS ideas(id INTEGER PRIMARY KEY, day TEXT, ts REAL, topic TEXT, text TEXT, evidence TEXT, receipt TEXT, feedback TEXT DEFAULT '', due REAL);
+  CREATE TABLE IF NOT EXISTS decisions(day TEXT, hour INTEGER, position INTEGER, reason TEXT, PRIMARY KEY(day,hour,position));
   CREATE TABLE IF NOT EXISTS flags(name TEXT PRIMARY KEY);
   """)
         yield c
@@ -186,12 +187,21 @@ def tick(home, cfg, now, collect, suggest, send=deliver):
                     "select topic,feedback,substr(text,1,300) as text from ideas order by id desc limit 16"
                 )
             ]
+            decisions = []
             try:
-                idea = suggest(context, history, research, cfg)
+                idea = suggest(
+                    context, history, research, dict(cfg, _decisions=decisions)
+                )
             except Exception:
                 state("review failed")
                 raise
+            c.executemany(
+                "insert into decisions values(?,?,?,?)",
+                [(*slot, n, reason) for n, reason in enumerate(decisions, 1)],
+            )
             if idea is None:
+                if decisions == ["no_candidates"]:
+                    return state("no candidates")
                 return state("quiet")
             topic, text, ids = idea["topic"], idea["text"], idea["evidence"]
             if (

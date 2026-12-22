@@ -50,6 +50,22 @@ class Judgment(unittest.TestCase):
                 model.suggest(CTX, [dict(HISTORY[0], feedback="dismiss")], False, {})
             )
 
+    def test_method_terms_can_be_separated_but_must_be_grounded(self):
+        text = "Build a test rig with insulated leads."
+        item = dict(
+            ANSWER, text=text, action="Build a test rig", method="insulated test rig"
+        )
+        self.run_cli.return_value = reply(item)
+        self.assertEqual(model.suggest(CTX, [], False, {}), dict(IDEA, text=text))
+        for method in ("wireless test rig", "insulated test rigs", ""):
+            self.run_cli.return_value = reply(dict(item, method=method))
+            self.assertIsNone(model.suggest(CTX, [], False, {}))
+        self.run_cli.return_value = reply(item)
+        prior = dict(
+            id="z", source="chat-2", text="assistant: Try an insulated test rig."
+        )
+        self.assertIsNone(model.suggest(CTX + [prior], [], False, {}))
+
     def test_isolated(self):
         self.assertEqual(model.suggest(CTX, HISTORY, False, {}), IDEA)
         args, kw = self.run_cli.call_args
