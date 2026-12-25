@@ -130,6 +130,45 @@ class Judgment(unittest.TestCase):
             dict(IDEA, evidence=["a", "b"]),
         )
 
+    def test_mail_preview_cannot_support_job_advice_but_can_save_work(self):
+        rows = [
+            dict(id="a", source="gmail", text="Your portfolio at South caught my eye."),
+            dict(id="b", source="chat-2", text="user: I like design work."),
+            dict(id="c", source="gmail", text="The scanner now exports CSV."),
+            dict(id="d", source="chat-3", text="user: I still type inventory by hand."),
+        ]
+        advice = dict(
+            kind="connection",
+            publish=True,
+            topic="design-fit",
+            text="Consider the designer role at North because you like design.",
+            action="Consider the designer role",
+            evidence=["a", "b"],
+        )
+        useful = dict(
+            topic="inventory",
+            text="Import scanner CSV to skip manual entry.",
+            evidence=["c", "d"],
+        )
+        self.run_cli.return_value = reply(
+            {
+                "candidates": [
+                    advice,
+                    dict(
+                        useful,
+                        kind="connection",
+                        publish=True,
+                        action="Import scanner CSV",
+                    ),
+                ]
+            }
+        )
+        decisions = []
+        self.assertEqual(
+            model.suggest(rows, [], False, {"_decisions": decisions}), useful
+        )
+        self.assertEqual(decisions, ["unverified_vacancy", "selected"])
+
     def test_replies_are_only_for_detecting_prior_work(self):
         known = dict(id="b", source="chat-2", text="assistant: Use a load tester.")
         self.run_cli.return_value = reply(dict(CONNECTION, evidence=["a", "b"]))

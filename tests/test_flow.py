@@ -81,6 +81,41 @@ class Flow(TestCase):
             self.assertIn("Import the scanner CSV", transport.call_args.kwargs["input"])
             self.assertIn("#1: sent", engine.command(self.home, "status"))
 
+    def test_recruiter_preview_cannot_turn_work_history_into_a_vacancy(self):
+        rows = [
+            dict(
+                id="g",
+                source="gmail",
+                text=(
+                    "Lead Designer role: I'm on the talent team at North. "
+                    "Your dashboard work at South using Sketch and"
+                ),
+            ),
+            dict(id="m", source="memory", text="Prefers hands-on design."),
+        ]
+        pitch = dict(
+            publish=True,
+            kind="connection",
+            topic="design-fit",
+            action="Compare the South role",
+            text="Compare the South role with your preference for hands-on design.",
+            evidence=["g", "m"],
+        )
+        with patch.object(
+            initiative_model, "_judge", return_value={"candidates": [pitch]}
+        ) as judge, patch.object(engine, "deliver", return_value="42") as send:
+            engine.tick(
+                self.home,
+                self.cfg,
+                self.now,
+                lambda *_: rows,
+                initiative_model.suggest,
+                send,
+            )
+            send.assert_not_called()
+            self.assertNotIn("South", json.dumps(judge.call_args.args[1]))
+        self.assertIn("quiet", engine.command(self.home, "status"))
+
     def test_own_updates_are_not_evidence_for_a_new_task(self):
         with sqlite3.connect(self.home / "state.db") as db:
             db.executemany(
