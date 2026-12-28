@@ -20,7 +20,11 @@ def main():
     if cfg.get("enabled") is not True:
         return
     from initiative_model import suggest
-    from initiative_sources import collect
+
+    if cfg.get("project_context"):
+        from projects import collect
+    else:
+        from initiative_sources import collect
 
     tick(home, cfg, time.time(), collect, suggest)
 
