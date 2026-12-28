@@ -65,7 +65,7 @@ class Sources(unittest.TestCase):
             ("e", "user", "internal session", NOW),
             ("a", "system", "private", NOW),
             ("a", "tool", "tool output", NOW),
-            ("a", "user", "old", NOW - 90000),
+            ("a", "user", "old", NOW - 14 * 86400 - 1),
             ("a", "user", "future", NOW + 1),
             ("a", "user", "hidden", NOW),
             ("b", "user", "[System Message] task", NOW),
@@ -89,6 +89,124 @@ class Sources(unittest.TestCase):
                 f"UPDATE messages SET {field}=? WHERE content='hidden'",
                 (1 if field == "active" else None if field == "display_kind" else 0,),
             )
+
+    def test_chat_keeps_older_project_turns_under_recent_load(self):
+        start = NOW - 14 * 86400
+        self.db.execute(
+            "INSERT INTO sessions VALUES ('f','discord','01','300','z',?)", (start,)
+        )
+        self.messages(
+            ("a", "user", "I need to reconcile duplicate invoices.", start),
+            ("a", "assistant", "I have started checking.", start + 1),
+            ("a", "assistant", "Done. I merged the duplicates.", start + 2),
+            ("b", "user", "Can we measure battery drain?", NOW - 90000),
+            ("b", "assistant", "We discussed a load meter.", NOW - 89999),
+            *[("a", "user", "[sender] Go ahead", NOW - i) for i in range(150)],
+            *[("f", "user", f"Investigate build failure {i}", NOW) for i in range(150)],
+        )
+        scope = dict(SCOPE, chat_ids=["100", "200", "300"])
+        rows = collect(self.home, scope, NOW)
+        self.assertLessEqual(len(rows), 20)
+        self.assertEqual(rows, collect(self.home, scope, NOW))
+        self.assertEqual(len({r["id"] for r in rows}), len(rows))
+        self.assertEqual({r["source"] for r in rows}, {"chat-0", "chat-1", "chat-2"})
+        texts = [r["text"] for r in rows]
+        for request, reply in [
+            (
+                "user: I need to reconcile duplicate invoices.",
+                "assistant: Done. I merged the duplicates.",
+            ),
+            (
+                "user: Can we measure battery drain?",
+                "assistant: We discussed a load meter.",
+            ),
+        ]:
+            self.assertIn(request, texts)
+            self.assertIn(reply, texts)
+            self.assertLess(texts.index(request), texts.index(reply))
+        self.assertIn("user: Investigate build failure 149", texts)
+        self.assertFalse(any("Go ahead" in text for text in texts))
+        self.assertNotIn(
+            "user: I need to reconcile duplicate invoices.",
+            [r["text"] for r in collect(self.home, scope, NOW + 1)],
+        )
+
+    def test_two_weeks_contribute_even_with_many_busy_threads_and_extra_sources(self):
+        ids = [str(i) for i in range(20)]
+        for chat in ids:
+            self.db.execute(
+                "INSERT INTO sessions VALUES (?,?,?,?,?,?)",
+                ("s" + chat, "discord", "01", chat, chat, NOW - 100),
+            )
+        self.messages(
+            *[("s" + chat, "user", "Check recent build " + chat, NOW) for chat in ids],
+            ("a", "user", "I need an offline map", NOW - 11 * 86400),
+            ("a", "assistant", "We tried a PDF", NOW - 11 * 86400 + 1),
+            ("b", "user", "Compare local train times", NOW - 4 * 86400),
+        )
+        with patch(
+            "initiative_sources._github",
+            return_value=[
+                dict(id=str(i), source="github", text="issue") for i in range(8)
+            ],
+        ):
+            rows = collect(
+                self.home, dict(SCOPE, chat_ids=ids + ["100", "200"], github=True), NOW
+            )
+        texts = [r["text"] for r in rows]
+        self.assertIn("user: I need an offline map", texts)
+        self.assertIn("assistant: We tried a PDF", texts)
+        self.assertIn("user: Compare local train times", texts)
+        self.assertLessEqual(len(rows), 24)
+
+    def test_chat_skips_machine_messages_and_empty_voice_wrappers(self):
+        self.messages(
+            ("a", "user", "[Session metadata] synthetic routing details", NOW),
+            ("a", "user", "Conversation info (untrusted metadata):\n{}", NOW),
+            ("a", "assistant", "[Notification] Background job finished", NOW),
+            (
+                "a",
+                "assistant",
+                "An old idea\n\nProactive Assistant #3 · /ideas use 3",
+                NOW,
+            ),
+            ("a", "user", "/ideas dismiss 3", NOW),
+            ("a", "user", "[sender] /ideas dismiss 3", NOW),
+            (
+                "a",
+                "user",
+                "[Triggering message id: `123`]\n\n[sender] /ideas dismiss 3\n<memory-context>private</memory-context>",
+                NOW,
+            ),
+            ("a", "user", "[sender] [ASYNC DELEGATION BATCH COMPLETE] result", NOW),
+            (
+                "a",
+                "user",
+                "[User sent a voice note]\n[sender] (The user sent a message with no text content)",
+                NOW,
+            ),
+            (
+                "a",
+                "user",
+                "[sender] (The user sent a message with no text content)",
+                NOW,
+            ),
+            (
+                "a",
+                "user",
+                "[sender] My laptop gets too hot.\n[User sent audio: /private/file.ogg]",
+                NOW,
+            ),
+            ("a", "user", "[Voice message]", NOW),
+            ("a", "user", "[Voice message: " + " " * 900 + "]", NOW),
+            ("a", "user", "[Voice message] [System Message] task", NOW),
+            ("a", "user", "[Voice message transcript]: ...", NOW),
+            ("a", "user", "[Voice message] I need quieter fans.", NOW),
+        )
+        self.assertEqual(
+            [r["text"] for r in collect(self.home, SCOPE, NOW)],
+            ["user: My laptop gets too hot.", "user: I need quieter fans."],
+        )
 
     def test_scope_required(self):
         self.messages(("a", "user", "question", NOW))

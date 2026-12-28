@@ -34,6 +34,7 @@ def ledger(home):
         c.executescript("""
   CREATE TABLE IF NOT EXISTS runs(day TEXT, hour INTEGER, digest TEXT, state TEXT, PRIMARY KEY(day,hour));
   CREATE TABLE IF NOT EXISTS ideas(id INTEGER PRIMARY KEY, day TEXT, ts REAL, topic TEXT, text TEXT, evidence TEXT, receipt TEXT, feedback TEXT DEFAULT '', due REAL);
+  CREATE TABLE IF NOT EXISTS decisions(day TEXT, hour INTEGER, position INTEGER, reason TEXT, PRIMARY KEY(day,hour,position));
   CREATE TABLE IF NOT EXISTS flags(name TEXT PRIMARY KEY);
   """)
         yield c
@@ -137,7 +138,7 @@ def tick(home, cfg, now, collect, suggest, send=deliver):
     dt = datetime.fromtimestamp(now, ZoneInfo(cfg["timezone"]))
     slot = (dt.date().isoformat(), dt.hour)
     day = slot[0]
-    if dt.hour not in HOURS:
+    if dt.hour not in HOURS or now >= cfg.get("trial_until", float("inf")):
         return
     with ledger(home) as c:
         c.execute("BEGIN IMMEDIATE")
@@ -153,6 +154,9 @@ def tick(home, cfg, now, collect, suggest, send=deliver):
         def state(value):
             c.execute("update runs set state=? where day=? and hour=?", (value, *slot))
 
+        if cfg.get("project_context") and dt.hour not in (8, 13, 19):
+            collect(home, cfg, now)
+            return state("collected")
         snooze = c.execute(
             "select * from ideas where due<=? order by due limit 1", (now,)
         ).fetchone()
@@ -163,10 +167,15 @@ def tick(home, cfg, now, collect, suggest, send=deliver):
             if not context:
                 return state("no context")
             digest = hashlib.sha256(
-                json.dumps(context, sort_keys=True, ensure_ascii=False).encode()
+                json.dumps(
+                    [row for row in context if not row["id"].startswith("project:")],
+                    sort_keys=True,
+                    ensure_ascii=False,
+                ).encode()
             ).hexdigest()
             research = dt.hour == 13 and bool(
-                cfg.get("research_feeds") and cfg.get("research_topics")
+                cfg.get("research_queries")
+                or (cfg.get("research_feeds") and cfg.get("research_topics"))
             )
             if (
                 not research
@@ -186,12 +195,24 @@ def tick(home, cfg, now, collect, suggest, send=deliver):
                     "select topic,feedback,substr(text,1,300) as text from ideas order by id desc limit 16"
                 )
             ]
+            decisions = []
             try:
-                idea = suggest(context, history, research, cfg)
+                idea = suggest(
+                    context,
+                    history,
+                    research,
+                    dict(cfg, _decisions=decisions, _home=home, _now=now),
+                )
             except Exception:
                 state("review failed")
                 raise
+            c.executemany(
+                "insert into decisions values(?,?,?,?)",
+                [(*slot, n, reason) for n, reason in enumerate(decisions, 1)],
+            )
             if idea is None:
+                if decisions == ["no_candidates"]:
+                    return state("no candidates")
                 return state("quiet")
             topic, text, ids = idea["topic"], idea["text"], idea["evidence"]
             if (
@@ -210,7 +231,7 @@ def tick(home, cfg, now, collect, suggest, send=deliver):
         if not valid(text):
             raise ValueError("Unsafe notification")
         c.execute("BEGIN IMMEDIATE")
-        if blocked(c, day, now):
+        if blocked(c, day, now) or time.time() >= cfg.get("trial_until", float("inf")):
             state("held")
             return c.commit()
         if (
@@ -229,7 +250,7 @@ def tick(home, cfg, now, collect, suggest, send=deliver):
         c.commit()
         receipt = send(
             target,
-            f"{text.strip()}\n\nProactive Assistant #{n} · /proactive use {n} | later {n} | dismiss {n} | ignore {n}",
+            f"{text.strip()}\n\nProactive Assistant #{n} · /ideas use {n} | later {n} | dismiss {n} | ignore {n}",
         )
         if not receipt:
             raise RuntimeError(

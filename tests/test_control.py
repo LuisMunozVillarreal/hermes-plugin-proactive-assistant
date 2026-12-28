@@ -20,7 +20,7 @@ class Control(TestCase):
             commands[name] = handler
 
         mod.register(SimpleNamespace(register_command=register))
-        call = commands["proactive"]
+        call = commands["ideas"]
         with tempfile.TemporaryDirectory() as t:
             home = Path(t)
             data = home / "plugin-data/hermes-plugin-proactive-assistant"
